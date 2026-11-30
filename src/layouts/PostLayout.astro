@@ -86,6 +86,8 @@ const breadcrumb = {
   jsonLd={[article, breadcrumb]}
 >
   <Fragment slot="head">
+    <link rel="alternate" type="text/markdown" href={`${canonical}index.md`} />
+    <link rel="describedby" href={`${siteUrl}/llms.txt`} />
     {
       pubDatetime && (
         <meta
