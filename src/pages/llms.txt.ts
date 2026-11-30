@@ -23,6 +23,18 @@ export const GET: APIRoute = async () => {
     byCollection.get(key)!.push(post);
   }
 
+  // Human-readable names for the internal collection keys.
+  const collectionNames: Record<string, string> = {
+    "android/android-fundamentals": "Android Fundamentals for Security Testers (series)",
+    "android/android-security": "Android security",
+    "android/burp-suite-setup": "Android tooling",
+    "application-security/vulnerability-research": "Vulnerability research",
+    "application-security/supply-chain-security": "Supply chain security",
+    "application-security/web-security": "Web security",
+    "hack-the-box/linux": "HackTheBox writeups (Linux)",
+    "hack-the-box/windows": "HackTheBox writeups (Windows)",
+  };
+
   const lines: string[] = [
     `# ${config.site.title}`,
     "",
@@ -34,10 +46,12 @@ export const GET: APIRoute = async () => {
     "",
     `Canonical host: ${siteUrl}`,
     "",
+    `Android posts pin every claim to an API level, a security patch level (SPL) and official documentation (source.android.com, developer.android.com, OWASP MASTG/MASVS). Each post is self-contained.`,
+    "",
   ];
 
   for (const [collection, collectionPosts] of byCollection) {
-    lines.push(`## ${collection}`, "");
+    lines.push(`## ${collectionNames[collection] ?? collection}`, "");
     for (const post of collectionPosts) {
       const url = new URL(
         getPostUrl(post.id, post.filePath, config.site.lang),
@@ -49,11 +63,12 @@ export const GET: APIRoute = async () => {
   }
 
   lines.push(
-    "## Pages",
+    "## Optional",
     "",
-    `- [Portfolio](https://amalpk.in/): author profile and portfolio`,
-    `- [Posts](${siteUrl}/posts/): all writeups`,
+    `- [All posts](${siteUrl}/posts/): full post index`,
     `- [Archives](${siteUrl}/archives/): chronological index`,
+    `- [Directory](${siteUrl}/directory/): curated topic directory`,
+    `- [Portfolio](https://amalpk.in/): author profile and portfolio`,
     ""
   );
 
