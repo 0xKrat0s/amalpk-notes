@@ -132,7 +132,7 @@ u0_a197       5697   380   14812052 198712 0                   0 S com.instagram
 u0_a195       1856   380   13856684  68884 0                   0 S com.veltrix.documents
 ```
 
-Read the USER column first: platform UI like SystemUI and the permission controller live in the 10000+ band too, each with its own UID; their power comes from the platform key they are signed with, not from the number itself. Then read the repeats: `com.google.android.apps.messaging` and its `:rcs` sub-process share `u0_a130`, and Instagram's two processes share `u0_a197`. Multi-process apps are one security identity with several processes, exactly as the manifest defines it. Each distinct UID in this output is a separate security boundary. Two more one-liners extend the picture:
+Read the USER column first: platform UI like SystemUI and the permission controller live in the 10000+ band too, each with its own UID; their power comes from the platform key they are signed with, not from the number itself. Then read the repeats: `com.google.android.apps.messaging` and its `:rcs` sub-process share `u0_a130`, and Instagram's two processes share `u0_a197`. Multi-process apps are one security identity with several processes. Each distinct UID in this output is a separate security boundary. Two more one-liners extend the picture:
 
 - The `groups=` column of `ps -A` output (or `adb shell id` run against a process) shows the supplementary group set: `inet` for network access, storage groups for scoped external access. It is the live list of what the platform actually granted.
 - `dumpsys package <pkg>` under a work-profile install shows the second UID: the same package with different UIDs under user 0 and user 10 are different sandboxes, not copies.
@@ -206,7 +206,7 @@ The tester's framing matters here: root does not create new vulnerabilities in a
 ## Common questions
 
 ### Does every Android app really run as a different Linux user?
-Yes. Each installed app gets a UID in the 10000+ range at install time (shell names like `u0_a251`), and its process and all of its private files are owned by that UID. Platform components run as fixed identities such as `system` (UID 1000).
+Yes. Each installed app gets a UID in the 10000+ range at install time (shell names like `u0_a251`), and its process and all of its private files are owned by that UID. Core platform services run as fixed identities such as `system` (UID 1000), while many preinstalled Google apps get their own UID in the 10000+ band: their privileges come from the platform key they are signed with, not from the number.
 
 ### Can one app read another app's private data?
 Not on an unrooted device. The app's data directory is owned by its UID with `0700` permissions, SELinux `neverallow` rules block app domains from each other's files, and scoped storage closed the old shared-storage shortcut. The sanctioned ways across are IPC the app explicitly exports, not filesystem access.
