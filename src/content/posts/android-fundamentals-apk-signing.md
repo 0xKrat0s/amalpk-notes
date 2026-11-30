@@ -32,7 +32,7 @@ Unzip an APK and you get this layout:
 | `resources.arsc` | The resource table linking IDs to values | Where localized strings actually live; some secrets hide in rarely-shipped locales |
 | `assets/` | Raw files shipped as-is, read at runtime | Uncompiled and unoptimized. Databases, configs, certificates, ML models: always list this directory |
 | `lib/<abi>/*.so` | Native libraries per ABI (`arm64-v8a`, `armeabi-v7a`, x86_64...) | Native code is the classic home of memory-corruption bugs. Also where anti-frida and anti-root native checks usually sit |
-| `META-INF/` | v1 signature files: `MANIFEST.MF`, `*.SF`, `*.RSA` (or `.DSA`/`.EC`), plus anything else the packager dropped there | Presence of `*.RSA` tells you the APK has a v1 signature even before you run a tool |
+| `META-INF/` | v1 signature files (`MANIFEST.MF`, `*.SF`, `*.RSA`) when a v1 signature exists; modern apps also carry hundreds of library version markers here | Presence of `*.RSA` tells you the APK has a v1 signature even before you run a tool; their absence means verification relies on the newer schemes |
 | `ROOT/` (rare) | Files destined for the device filesystem root of the APK | Mostly historical; some apps still stash data here |
 
 `AndroidManifest.xml` inside the APK is binary-encoded (AXML), not the readable XML in the source project; every static-analysis tool starts by decoding it. Everything above ships uncompressed or deflated depending on the build, but the *set* of files is exactly the set the app brought with it. If a file matters to the app, it is either in this zip or downloaded at runtime. That is why an APK listing answers "what does this app have to work with?" faster than any runtime tracing.
@@ -60,7 +60,7 @@ Android has shipped four signing schemes, and each version of the platform verif
 | **v3** | Android 9 (API 28) | v2 plus **proof-of-rotation** lineage records | Apps can rotate signing keys while staying updatable, and the platform can block rollback to an older, weaker signer. Downgrade attacks get harder |
 | **v4** | Android 11 (API 30) | A separate `.idsig` file (Merkle tree of the APK) | Powers incremental installs for huge APKs. Lives beside the APK, not inside it; you will meet it when streaming installs through Play |
 
-The platform's rule is simple: verify with the highest scheme present that the OS understands, and on modern targets require at least v2. Two details follow from that rule and matter in reports:
+The platform's rule is simple: verify with the highest scheme present that the OS understands, and on modern targets require at least one whole-file scheme (v2 or newer). Three details follow from that rule and matter in reports:
 
 - **Alignment is part of v2.** Uncompressed entries must be 4-byte aligned, so the pipeline is always `zipalign`, then `apksigner`. Signing before aligning silently strips v2 protection.
 - **v1-only signatures are legacy input, not protection.** If `apksigner` reports v1 true but v2 false, the APK targets old devices, and on modern Android it either can't install (minSdk too high) or installs as a compatibility fallback with weaker guarantees.
@@ -83,55 +83,60 @@ The OWASP MASVS dedicates a control group to exactly this: **MASVS-SIGNING**. Wh
 
 ## Inspecting an APK and its signature on a device
 
-The commands below locate an installed app, pull its APK set, and verify the signature matrix, on a **Pixel 9 Pro** (Android 17, API level 37, SPL `2026-08-05`):
+The commands below locate an installed app, pull its APK, and verify the signature matrix, on a **Pixel 9 Pro** (Android 17, API level 37, SPL `2026-08-05`):
 
-```bash
+```powershell
 adb shell pm path com.android.settings
-adb pull /product/priv-app/Settings/Settings.apk
-unzip -l Settings.apk | head -n 20
-apksigner verify --print-certs -v Settings.apk
-aapt2 dump badging Settings.apk | grep -E "package:|sdkVersion|uses-permission:" | head
+adb pull /system_ext/priv-app/SettingsGoogle/SettingsGoogle.apk
+tar -tf SettingsGoogle.apk | Select-Object -First 8
+tar -tf SettingsGoogle.apk | Select-String "AndroidManifest.xml|classes|resources.arsc|lib/arm64|META-INF/CERT"
+apksigner verify --print-certs -v SettingsGoogle.apk
 ```
 
-`pm path` prints the install location; for a preinstalled app it is a read-only priv-app path:
+`pm path` prints the install location; for a preinstalled app it is a read-only priv-app path (here on `system_ext`), and the pull brings down the real container, SettingsGoogle.apk at about 94 MB:
 
 ```powershell
-PS C:\> adb shell pm path com.android.settings
-package:/product/priv-app/Settings/Settings.apk
+PS C:\Users\Strange\Documents\Android\tmp> adb shell pm path com.android.settings
+package:/system_ext/priv-app/SettingsGoogle/SettingsGoogle.apk
+PS C:\Users\Strange\Documents\Android\tmp> adb pull system_ext/priv-app/SettingsGoogle/SettingsGoogle.apk
+system_ext/priv-app/SettingsGoogle/SettingsGoogle.apk: 1 file pulled, 0 skipped. 54.8 MB/s (98772234 bytes in 1.719s)
 ```
 
-`unzip -l` is the fastest map of the container:
+`tar -tf` is the fastest map of the container, and the first entries are already a lesson: they are not app code at all, but hundreds of androidx library version markers that modern builds store in `META-INF/`:
 
 ```powershell
-PS C:\> unzip -l Settings.apk
-Archive:  Settings.apk
-  Length      Date    Name
----------  ---------- -----
-    23964  01-01-2009 00:00   AndroidManifest.xml
-   278436  01-01-2009 00:00   classes.dex
-  1598360  01-01-2009 00:00   res/layout/settings_main.xml
-   465152  01-01-2009 00:00   resources.arsc
-    62408  01-01-2009 00:00   lib/arm64-v8a/libsettings.so
-     1876  01-01-2009 00:00   META-INF/MANIFEST.MF
-     1204  01-01-2009 00:00   META-INF/CERT.SF
-     1894  01-01-2009 00:00   META-INF/CERT.RSA
+PS C:\Users\Strange\Documents\Android\tmp> tar -tf SettingsGoogle.apk | Select-Object -First 8
+META-INF/androidx.activity_activity-compose.version
+META-INF/androidx.activity_activity-ktx.version
+META-INF/androidx.activity_activity.version
+META-INF/androidx.annotation_annotation-experimental.version
+META-INF/androidx.annotation_annotation.version
+META-INF/androidx.appcompat_appcompat-resources.version
+META-INF/androidx.appcompat_appcompat.version
+META-INF/androidx.appsearch_appsearch.version
 ```
 
-And `apksigner verify -v` prints the scheme matrix for the file, plus the signer certificate:
+Filter the listing and the regions from the table appear: the compiled manifest, the DEX bytecode, the resource table and any native libraries. One absence is the interesting one: there are no `META-INF/CERT.*` entries, because this APK has no v1 signature at all.
+
+`apksigner verify --print-certs -v` prints the scheme matrix for the file, plus the signer certificate:
 
 ```powershell
-PS C:\> apksigner verify --print-certs -v Settings.apk
+┌──(trace㉿Z-INV-001-002)-[/tmp/and]
+└─$ apksigner verify --print-certs -v SettingsGoogle.apk
 Verifies
-Verified using v1 scheme: true
-Verified using v2 scheme: true
-Verified using v3 scheme: true
-Verified using v4 scheme: false
-Signer #1 certificate DN: CN=Android, OU=Android, O=Google, L=Mountain View, ST=California, C=US
+Verified using v1 scheme (JAR signing): false
+Verified using v2 scheme (APK Signature Scheme v2): false
+Verified using v3 scheme (APK Signature Scheme v3): true
+Verified using v3.1 scheme (APK Signature Scheme v3.1): false
+Verified using v4 scheme (APK Signature Scheme v4): false
+Verified for SourceStamp: true
+Number of signers: 1
+Signer #1 certificate DN: CN=Android, OU=Android, O=Google Inc., L=Mountain View, ST=California, C=US
 ```
 
-`v4: false` is expected here: v4 signatures exist as separate `.idsig` files produced for incremental installs, not inside the APK you pulled. The certificate subject shows this preinstalled app is signed by the vendor build identity, which is what allows it to hold `signature|privileged` permissions in its `priv-app` location.
+Read this matrix the way the verification rule says. v1 and v2 are absent, so verification runs through v3, which carries the same whole-file integrity guarantee as v2 plus the rotation lineage; a modern system app can be v3-only because everything that runs it supports v3 and its identity comes from the partition it lives on. `v4: false` is expected too: v4 signatures exist as separate `.idsig` files produced for incremental installs, not inside the APK you pulled. `Verified for SourceStamp: true` is a first-party extra: Google stamps the binary with its build provenance, giving the platform a second integrity signal tied to the official build. The certificate subject shows this app is signed by Google's Android platform key, which is what allows it to hold `signature|privileged` permissions in its `priv-app` location.
 
-For a sideloaded app pulled from `/data/app/~~.../`, the same commands work unchanged; expect the DN to show the developer's certificate instead, and on a Play-installed app, the app signing key that Google holds.
+For a sideloaded app pulled from `/data/app/~~.../`, the same commands work unchanged; expect the DN to show the developer's certificate instead, and on a Play-installed app, the app signing key that Google holds. One caveat: `aapt2 dump badging` chokes on very large system apps like this 94 MB one; for those, `adb shell dumpsys package <package>` on-device gives you the same header information.
 
 ## Common questions
 
@@ -139,7 +144,7 @@ For a sideloaded app pulled from `/data/app/~~.../`, the same commands work unch
 A ZIP archive holding the compiled `AndroidManifest.xml`, the app's DEX bytecode (`classes.dex` plus multidex siblings), compiled resources (`res/` and `resources.arsc`), raw files in `assets/`, native libraries under `lib/<abi>/`, and v1 signature files in `META-INF/`. On modern Android, an APK Signing Block (v2 and above) is also embedded in the ZIP structure itself.
 
 ### How do I check what an APK is signed with?
-Run `apksigner verify -v app.apk`. It prints a true/false line per scheme, v1 through v4, plus the signer certificates. On any modern Android, at least the v2 scheme must verify before the APK installs.
+Run `apksigner verify -v app.apk`. It prints a true/false line per scheme, v1 through v4, plus the signer certificates. On any modern Android, at least one whole-file scheme (v2 or newer) must verify before the APK installs.
 
 ### Why can't I install a modified APK over the original app?
 Android requires an update to carry the same signing key as the installed app. A repackaged APK carries your key instead, so the system rejects it with `INSTALL_FAILED_UPDATE_INCOMPATIBLE`. Install it as a separate app, and expect its server-side integrity checks to notice.
