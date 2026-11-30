@@ -97,22 +97,53 @@ adb shell pm list packages -U | grep -i settings
 adb shell ps -A | grep u0_a
 adb shell dumpsys package com.android.settings | grep -E "userId|pkgFlags"
 adb shell ls /data/data/com.android.settings
+adb shell "dumpsys package owasp.sat.agoat | grep -i DEBUGGABLE"
+adb shell run-as owasp.sat.agoat ls
+adb shell run-as owasp.sat.agoat ls databases/
 ```
 
-`pm list packages -U` pairs each package with its UID:
+`pm list packages -U` pairs each package with its UID, and the range of answers is wider than "apps":
 
 ```powershell
-PS C:\> adb shell pm list packages -U | Select-String settings
+┌──(trace㉿Z-INV-001-002)-[/tmp/and]
+└─$ adb shell pm list packages -U | grep -i settings
+package:com.google.android.settings.intelligence uid:10123
+package:com.android.providers.settings.auto_generated_rro_product__ uid:10051
 package:com.android.settings uid:1000
-package:com.google.android.settings.intelligence uid:10235
+package:com.android.providers.settings.auto_generated_rro_vendor__ uid:10080
+package:com.android.settings.auto_generated_rro_product__ uid:10070
+package:com.android.providers.settings uid:1000
+package:com.google.android.overlay.largescreensettingsprovider uid:10025
 ```
 
-`ps -A` shows the same numbers in the USER column. Ordinary third-party apps appear as `u0_aXXX`; preinstalled and platform components run as system identities (`system`, `radio`, `nfc`) whose privileges come from the platform or vendor keys they are signed with. Each distinct UID in that output is a separate security boundary. Two more one-liners extend the picture:
+`com.android.settings` sits at the platform identity 1000, while everything Google ships around it, including the auto-generated overlay packages, gets its own UID in the 10000+ band. Even resource overlays are separate security identities.
+
+`ps -A` shows the same numbers in the USER column for every running process. A few lines from the real output carry the two patterns worth learning:
+
+```powershell
+┌──(trace㉿Z-INV-001-002)-[/tmp/and]
+└─$ adb shell ps -A | grep u0_a
+u0_a163        886   380   13998988 152284 0                   0 S com.android.systemui
+u0_a182        999   380   13676472  92456 0                   0 S com.google.android.permissioncontroller
+u0_a130       1644   380   13771496  72120 0                   0 S com.google.android.apps.messaging
+u0_a130       2547   380   14060124 178992 0                   0 S com.google.android.apps.messaging:rcs
+u0_a197       4795   380   15092492 315964 0                   0 S com.instagram.android
+u0_a197       5697   380   14812052 198712 0                   0 S com.instagram.android:fbns
+u0_a195       1856   380   13856684  68884 0                   0 S com.veltrix.documents
+```
+
+Read the USER column first: platform UI like SystemUI and the permission controller live in the 10000+ band too, each with its own UID; their power comes from the platform key they are signed with, not from the number itself. Then read the repeats: `com.google.android.apps.messaging` and its `:rcs` sub-process share `u0_a130`, and Instagram's two processes share `u0_a197`. Multi-process apps are one security identity with several processes, exactly as the manifest defines it. Each distinct UID in this output is a separate security boundary. Two more one-liners extend the picture:
 
 - The `groups=` column of `ps -A` output (or `adb shell id` run against a process) shows the supplementary group set: `inet` for network access, storage groups for scoped external access. It is the live list of what the platform actually granted.
 - `dumpsys package <pkg>` under a work-profile install shows the second UID: the same package with different UIDs under user 0 and user 10 are different sandboxes, not copies.
 
-The last command from the first block is the proof that the isolation is real even from `adb`:
+```powershell
+┌──(trace㉿Z-INV-001-002)-[/tmp/and]
+└─$ adb shell dumpsys package com.android.settings | grep -E "userId|pkgFlags"
+    pkgFlags=[ SYSTEM HAS_CODE ALLOW_CLEAR_USER_DATA ALLOW_BACKUP KILL_AFTER_RESTORE ]
+```
+
+The flags tell you what the package is: `SYSTEM` marks a platform component, and the absence of `DEBUGGABLE` here is the release-build state that the `run-as` check below relies on. The last command is the proof that the isolation is real even from `adb`:
 
 ```powershell
 PS C:\> adb shell ls /data/data/com.android.settings
@@ -121,14 +152,34 @@ ls: /data/data/com.android.settings: Permission denied
 
 A shell on a production device runs as the `shell` user (UID 2000), which is more privileged than any app but still outside the app's file ownership, and SELinux reinforces the denial. The only identity on the device that reads everything is `root`, which is the entire business model of rooting.
 
-One more tool earns its place here: `run-as <package>`. On a **debuggable** build (your own test builds, signed with the debug key), `run-as` lets you execute a shell as the app's UID and read its private data directory directly:
+One more tool earns its place here: `run-as <package>`. On a **debuggable** build, `run-as` lets you execute a shell as the app's UID and read its private data directory directly. The OWASP test app AndroGoat reports exactly the flag that enables it, and what you find inside is the sandbox floor plan from the table above:
 
-```bash
-adb shell run-as com.example.mydebugbuild ls databases/
-adb shell run-as com.example.mydebugbuild cat databases/app.db > app.db
+```powershell
+┌──(trace㉿Z-INV-001-002)-[/tmp/and]
+└─$ adb shell "dumpsys package owasp.sat.agoat | grep -i DEBUGGABLE"
+    flags=[ DEBUGGABLE HAS_CODE ALLOW_CLEAR_USER_DATA ALLOW_BACKUP ]
+    pkgFlags=[ DEBUGGABLE HAS_CODE ALLOW_CLEAR_USER_DATA ALLOW_BACKUP ]
+
+┌──(trace㉿Z-INV-001-002)-[/tmp/and]
+└─$ adb shell run-as owasp.sat.agoat ls
+cache
+code_cache
+databases
+files
+shared_prefs
+┌──(trace㉿Z-INV-001-002)-[/tmp/and]
+└─$ adb shell run-as owasp.sat.agoat ls databases/
+androgoat_userpins.db
+androgoat_userpins.db-journal
 ```
 
-This is the legitimate way to inspect your own app's private storage during development, and it fails on production builds by design, because `debuggable` would otherwise be a sandbox bypass flag. Checking that a release build's `pkgFlags` contains no `DEBUGGABLE` entry is a one-line finding in most app reviews.
+`cache`, `code_cache`, `databases`, `files`, `shared_prefs`: the floor plan, readable because the build is debuggable. The SQLite file pulls out with the same trick:
+
+```bash
+adb shell run-as owasp.sat.agoat cat databases/androgoat_userpins.db > androgoat_userpins.db
+```
+
+This is the legitimate way to inspect your own app's private storage during development, and it fails on production builds by design. Compare the dumpsys output above: the production Settings package shows `SYSTEM` with no `DEBUGGABLE` entry, and without that flag `run-as` refuses. A release build shipping with `DEBUGGABLE` present is a one-line finding in most app reviews.
 
 ## What rooting actually changes
 
