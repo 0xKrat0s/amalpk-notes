@@ -96,16 +96,16 @@ apksigner verify --print-certs -v SettingsGoogle.apk
 `pm path` prints the install location; for a preinstalled app it is a read-only priv-app path (here on `system_ext`), and the pull brings down the real container, SettingsGoogle.apk at about 94 MB:
 
 ```powershell
-PS C:\Users\Strange\Documents\Android\tmp> adb shell pm path com.android.settings
+PS C:\> adb shell pm path com.android.settings
 package:/system_ext/priv-app/SettingsGoogle/SettingsGoogle.apk
-PS C:\Users\Strange\Documents\Android\tmp> adb pull system_ext/priv-app/SettingsGoogle/SettingsGoogle.apk
+PS C:\> adb pull system_ext/priv-app/SettingsGoogle/SettingsGoogle.apk
 system_ext/priv-app/SettingsGoogle/SettingsGoogle.apk: 1 file pulled, 0 skipped. 54.8 MB/s (98772234 bytes in 1.719s)
 ```
 
 `tar -tf` is the fastest map of the container, and the first entries are already a lesson: they are not app code at all, but hundreds of androidx library version markers that modern builds store in `META-INF/`:
 
 ```powershell
-PS C:\Users\Strange\Documents\Android\tmp> tar -tf SettingsGoogle.apk | Select-Object -First 8
+PS C:\> tar -tf SettingsGoogle.apk | Select-Object -First 8
 META-INF/androidx.activity_activity-compose.version
 META-INF/androidx.activity_activity-ktx.version
 META-INF/androidx.activity_activity.version
@@ -121,7 +121,7 @@ Filter the listing and the regions from the table appear: the compiled manifest,
 `apksigner verify --print-certs -v` prints the scheme matrix for the file, plus the signer certificate:
 
 ```powershell
-┌──(trace㉿Z-INV-001-002)-[/tmp/and]
+┌──(analyst㉿lab)-[/tmp/and]
 └─$ apksigner verify --print-certs -v SettingsGoogle.apk
 Verifies
 Verified using v1 scheme (JAR signing): false
