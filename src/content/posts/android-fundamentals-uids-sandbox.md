@@ -90,22 +90,10 @@ The sandbox has a floor plan, and reading it is half of static triage. Under the
 
 ## Seeing it on a device
 
-You do not need root to watch the sandbox work. On a Pixel 9 Pro (Android 17, API level 37, SPL `2026-08-05`):
-
-```bash
-adb shell pm list packages -U | grep -i settings
-adb shell ps -A | grep u0_a
-adb shell dumpsys package com.android.settings | grep -E "userId|pkgFlags"
-adb shell ls /data/data/com.android.settings
-adb shell "dumpsys package owasp.sat.agoat | grep -i DEBUGGABLE"
-adb shell run-as owasp.sat.agoat ls
-adb shell run-as owasp.sat.agoat ls databases/
-```
-
-`pm list packages -U` pairs each package with its UID, and the range of answers is wider than "apps":
+You do not need root to watch the sandbox work. On a device running Android 17 (API level 37, SPL `2026-08-05`), start with the package-to-UID mapping:
 
 ```powershell
-┌──(analyst㉿lab)-[/tmp/and]
+┌──(trace@logs)-[/tmp/and]
 └─$ adb shell pm list packages -U | grep -i settings
 package:com.google.android.settings.intelligence uid:10123
 package:com.android.providers.settings.auto_generated_rro_product__ uid:10051
@@ -118,10 +106,10 @@ package:com.google.android.overlay.largescreensettingsprovider uid:10025
 
 `com.android.settings` sits at the platform identity 1000, while everything Google ships around it, including the auto-generated overlay packages, gets its own UID in the 10000+ band. Even resource overlays are separate security identities.
 
-`ps -A` shows the same numbers in the USER column for every running process. A few lines from the real output carry the two patterns worth learning:
+The running processes show the same numbers in the USER column. A few lines from the real output carry the two patterns worth learning:
 
 ```powershell
-┌──(analyst㉿lab)-[/tmp/and]
+┌──(trace@logs)-[/tmp/and]
 └─$ adb shell ps -A | grep u0_a
 u0_a163        886   380   13998988 152284 0                   0 S com.android.systemui
 u0_a182        999   380   13676472  92456 0                   0 S com.google.android.permissioncontroller
@@ -137,16 +125,21 @@ Read the USER column first: platform UI like SystemUI and the permission control
 - The `groups=` column of `ps -A` output (or `adb shell id` run against a process) shows the supplementary group set: `inet` for network access, storage groups for scoped external access. It is the live list of what the platform actually granted.
 - `dumpsys package <pkg>` under a work-profile install shows the second UID: the same package with different UIDs under user 0 and user 10 are different sandboxes, not copies.
 
+The flags on one package tell you what it is:
+
 ```powershell
-┌──(analyst㉿lab)-[/tmp/and]
+┌──(trace@logs)-[/tmp/and]
 └─$ adb shell dumpsys package com.android.settings | grep -E "userId|pkgFlags"
     pkgFlags=[ SYSTEM HAS_CODE ALLOW_CLEAR_USER_DATA ALLOW_BACKUP KILL_AFTER_RESTORE ]
 ```
 
-The flags tell you what the package is: `SYSTEM` marks a platform component, and the absence of `DEBUGGABLE` here is the release-build state that the `run-as` check below relies on. The last command is the proof that the isolation is real even from `adb`:
+`SYSTEM` marks a platform component, and the absence of `DEBUGGABLE` here is the release-build state that the `run-as` check below relies on.
+
+The isolation proof: `ls` on another app's private directory must fail, even from `adb`:
 
 ```powershell
-PS C:\> adb shell ls /data/data/com.android.settings
+┌──(trace@logs)-[/tmp/and]
+└─$ adb shell ls /data/data/com.android.settings
 ls: /data/data/com.android.settings: Permission denied
 ```
 
@@ -155,19 +148,19 @@ A shell on a production device runs as the `shell` user (UID 2000), which is mor
 One more tool earns its place here: `run-as <package>`. On a **debuggable** build, `run-as` lets you execute a shell as the app's UID and read its private data directory directly. The OWASP test app AndroGoat reports exactly the flag that enables it, and what you find inside is the sandbox floor plan from the table above:
 
 ```powershell
-┌──(analyst㉿lab)-[/tmp/and]
+┌──(trace@logs)-[/tmp/and]
 └─$ adb shell "dumpsys package owasp.sat.agoat | grep -i DEBUGGABLE"
     flags=[ DEBUGGABLE HAS_CODE ALLOW_CLEAR_USER_DATA ALLOW_BACKUP ]
     pkgFlags=[ DEBUGGABLE HAS_CODE ALLOW_CLEAR_USER_DATA ALLOW_BACKUP ]
 
-┌──(analyst㉿lab)-[/tmp/and]
+┌──(trace@logs)-[/tmp/and]
 └─$ adb shell run-as owasp.sat.agoat ls
 cache
 code_cache
 databases
 files
 shared_prefs
-┌──(analyst㉿lab)-[/tmp/and]
+┌──(trace@logs)-[/tmp/and]
 └─$ adb shell run-as owasp.sat.agoat ls databases/
 androgoat_userpins.db
 androgoat_userpins.db-journal

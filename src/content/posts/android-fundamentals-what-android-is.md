@@ -159,7 +159,7 @@ adb shell "ps -A | grep -E 'system_server|zygote|surfaceflinger|lmkd'"
 adb shell "service list | head -n 20"                       # Binder services
 ```
  
-The outputs below are from a Pixel running Android 17. Yours will look different, which is the point: every device is its own unique combination of Android version, patch level, and Mainline module ecosystem.
+The outputs below are from a device running Android 17. Yours will look different, which is the point: every device is its own unique combination of Android version, patch level, and Mainline module ecosystem.
  
 ### Release, API level and patch level
  

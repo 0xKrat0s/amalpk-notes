@@ -135,7 +135,7 @@ The Zygote model creates two properties that matter in vulnerability research an
 
 ## Inspecting ART and Zygote on a device
 
-The commands below trace Zygote parentage, inspect an installed package's compilation state, and examine the on-device `.odex`, `.vdex` and `.art` references on the same **Pixel 9 Pro** (Android 17, API level 37, SPL `2026-08-05`) used in Part 1:
+The commands below trace Zygote parentage, inspect an installed package's compilation state, and examine the on-device `.odex`, `.vdex` and `.art` references on a device running Android 17 (API level 37, SPL `2026-08-05`):
 
 ```bash
 adb shell "ps -A -o PID,PPID,USER,NAME | grep -E 'PID|zygote|system_server|settings'"

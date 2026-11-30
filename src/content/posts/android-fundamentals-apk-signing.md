@@ -83,7 +83,7 @@ The OWASP MASVS dedicates a control group to exactly this: **MASVS-SIGNING**. Wh
 
 ## Inspecting an APK and its signature on a device
 
-The commands below locate an installed app, pull its APK, and verify the signature matrix, on a **Pixel 9 Pro** (Android 17, API level 37, SPL `2026-08-05`):
+The commands below locate an installed app, pull its APK, and verify the signature matrix, on a device running Android 17 (API level 37, SPL `2026-08-05`):
 
 ```powershell
 adb shell pm path com.android.settings
@@ -121,7 +121,7 @@ Filter the listing and the regions from the table appear: the compiled manifest,
 `apksigner verify --print-certs -v` prints the scheme matrix for the file, plus the signer certificate:
 
 ```powershell
-┌──(analyst㉿lab)-[/tmp/and]
+┌──(trace@logs)-[/tmp/and]
 └─$ apksigner verify --print-certs -v SettingsGoogle.apk
 Verifies
 Verified using v1 scheme (JAR signing): false
