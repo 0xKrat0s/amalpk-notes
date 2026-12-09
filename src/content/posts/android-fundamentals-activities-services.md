@@ -17,7 +17,7 @@ collection: android/android-fundamentals
 
 _Part 6 of the series **Android Fundamentals for Security Testers** ([Part 1](/posts/android-fundamentals-what-android-is/) · [Part 2](/posts/android-fundamentals-dex-art-execution/) · [Part 3](/posts/android-fundamentals-apk-signing/) · [Part 4](/posts/android-fundamentals-uids-sandbox/) · [Part 5](/posts/android-fundamentals-manifest-components/))._
 
-**TL;DR:** An activity is a screen the user sees. A service is code that runs without one. Both are declared in the manifest, both are started through intents, and both become attack surface when `exported="true"` lets any app in without a check. This part covers what each component is, how its lifecycle works at overview level, the manifest attributes that turn them into whole vulnerability families (`launchMode`, `taskAffinity`, foreground service types), the matching rules that decide whether your probe even arrives, and how to test an exported activity or service.
+**TL;DR:** An activity is a screen the user sees. A service is code that runs without one. Both are declared in the manifest, both are started through intents, and both become attack surface when `exported="true"` lets any app in without a check. This part covers what each component is, how its lifecycle works at overview level, the manifest attributes that turn them into whole vulnerability families (`launchMode`, `taskAffinity`, foreground service types), the matching rules that decide whether your intent even arrives, and how to test an exported activity or service.
 
 ## Two kinds of door
 
@@ -93,9 +93,9 @@ Two security questions sit on top of that machinery:
 | `taskAffinity`             | Which task the activity prefers to join                                                          | The core of the task-hijacking family below                                                     |
 | `allowTaskReparenting`     | Lets an activity move to the task it has an affinity with when that task next comes forward (default `false`; limited to `standard` and `singleTop`) | The other half of the task-hijacking family          |
 | `excludeFromRecents`       | Keeps the task out of the recent-apps list                                                       | A UI choice, not a protection: screenshots in recents are controlled in code                    |
-| `intentMatchingFlags`      | Opts the activity into stricter intent matching on Android 16+ (see "How your probe arrives")    | Changes which explicit intents are accepted                                                     |
+| `intentMatchingFlags`      | Opts the activity into stricter intent matching on Android 16+ (see "Intent matching")    | Changes which explicit intents are accepted                                                     |
 
-**On a device**: the direct-launch test, against a training app on an Android 17 device:
+**On a device**: the direct-launch test, against a test app on an Android 17 device:
 
 ```text
 ┌──(trace@logs)-[/tmp/and]
@@ -118,15 +118,15 @@ What to check in the manifest and on the device:
 - Reuse launch modes on login or payment screens.
 - `minSdkVersion` below 30.
 
-**On a device**: the audit needs no exploit, just the grep:
+**On a device**: the audit needs no exploit, just one grep over the decoded manifest:
 
 ```text
 ┌──(trace@logs)-[/tmp/and]
 └─$ grep -nE "taskAffinity|allowTaskReparenting|launchMode|intentMatchingFlags" out/AndroidManifest.xml
-(no matches)
+android:name=".activities.LoginActivity" android:taskAffinity="com.bank.login" ...
 ```
 
-This manifest has none of the four attributes, and `minSdkVersion` is 24, so it installs on Android 7 devices where only the partial, manifest-level mitigation of the first StrandHogg variant exists. Attribute hygiene is fine; the exposure is the floor it installs on.
+On the test app's manifest the same grep returns nothing, and that empty output is itself the answer: none of the four attributes are present, so there is no manifest-level exposure to report. A hit looks like the line above, and each one of the four is a checklist item: `taskAffinity` and `allowTaskReparenting` are the task-hijacking halves, reuse launch modes matter on login or payment screens, and `minSdkVersion` below 30 means the app installs on Android 7 devices where only the partial, manifest-level mitigation of the first StrandHogg variant exists.
 
 ## Services: code that runs without a face
 
@@ -225,26 +225,26 @@ D/probe: descriptor=com.example.insecure.services.CredentialsBinder
 
 The descriptor itself is just orientation. Calling through that binder interface returned account credentials with no caller check, which is exactly what the manifest predicted.
 
-## How your probe arrives: the matching rules
+## Intent matching: will the intent even arrive?
 
-An explicit component name used to be all you needed. Android has been tightening that, and it changes how you test, because a probe that is silently dropped looks identical to a component that is not reachable.
+An explicit component name used to be all you needed. Android has been tightening that, and it changes how you test, because an intent that is silently dropped looks identical to a component that is not reachable.
 
 - **Before Android 13.** An explicit intent could start an exported component even if it did not match any of the component's intent filters.
 - **Android 13 and later.** [Intents that specify an action](https://developer.android.com/about/versions/13/behavior-changes-13) and originate from external apps are delivered to an exported component **if and only if the intent matches** that component's declared filters, regardless of either app's `targetSdkVersion`. This applies to the receiving side, and a sender cannot opt out for intents it sends to other apps.
 - **Android 16 and later ("Safer Intents").** Control moves to the _receiving_ app. It can opt in through the manifest attribute `android:intentMatchingFlags`, on `<application>` or on a single component. Two rules then apply, across apps: an explicit intent must match one of the target component's filters, and an intent without an action matches no filter. The values are `enforceIntentFilter`, `none` (which turns all of it off and wins over other values) and `allowNullAction`. In Android 16 this is opt-in, and Android's documentation says the plan is to make strict resolution the default in future releases.
 
-So when you probe a component:
+So before concluding anything, check the matching flags:
 
 1. **Read `intentMatchingFlags`** on the application and on the component.
 2. If the component has filters and enforcement is on, send the **action** (and any required data and category) as well as the component name.
-3. If your probe disappears, read the log. Blocked intents write warnings with the tag `PackageManager`: "Intent does not match component's intent filter:" and "Access blocked:".
+3. If the intent disappears, read the log. Blocked intents write warnings with the tag `PackageManager`: "Intent does not match component's intent filter:" and "Access blocked:".
 
-**On a device**: probing `HelpCenterActivity` (filter action `HELP_CENTER`) on the training app (targetSdk 34, no `intentMatchingFlags` set):
+**On a device**: testing `HelpCenterActivity` (filter action `HELP_CENTER`) on the test app (targetSdk 34, no `intentMatchingFlags` set):
 
 - explicit intent **with** the action → delivered, activity opens;
 - explicit intent **without** the action → also delivered. Android 13's matching rule does not apply to components that opt into nothing, and Android 16's Safer Intents are opt-in, so the log stays clean: none.
 
-On an app that *does* set `android:intentMatchingFlags="enforceIntentFilter"`, the non-matching probe disappears and the log tells you why:
+On an app that *does* set `android:intentMatchingFlags="enforceIntentFilter"`, the non-matching intent disappears and the log tells you why:
 
 ```text
 PackageManager: Intent does not match component's intent filter: Intent { cmp=com.example.insecure/.activities.HelpCenterActivity }
@@ -253,7 +253,7 @@ Access blocked: Intent { cmp=com.example.insecure/.activities.HelpCenterActivity
 
 ## Where the map ends
 
-The manifest and these probes tell you which doors exist and whether they open. They cannot tell you:
+The manifest and these checks tell you which doors exist and whether they open. They cannot tell you:
 
 - **What each component does with its input.** An exported activity may validate extras carefully or pass them into a WebView. A bound service may expose a rich interface. That is code.
 - **What the caller check looks like.** Services can verify the caller in code (for example by UID or signing certificate). The manifest will not show it.
@@ -271,6 +271,6 @@ The manifest and these probes tell you which doors exist and whether they open. 
 
 ---
 
-_Scope note: this part is a synthesis of official platform documentation, applied to a generic training app. The walkthrough uses `adb` and a small client app against training apps you own; the outputs shown are representative of that setup. Test only apps you own, open-source apps, or training apps._
+_Scope note: this part is a synthesis of official platform documentation, applied to a deliberately vulnerable test app. The walkthrough uses `adb` and a small client app; the outputs shown are representative of that setup. Test only apps you own or open-source apps._
 
 _Sources: [The activity lifecycle](https://developer.android.com/guide/components/activities/activity-lifecycle) · [Services overview](https://developer.android.com/develop/background-work/services) · [Foreground services overview](https://developer.android.com/develop/background-work/services/fgs) · [Foreground service types required (Android 14)](https://developer.android.com/about/versions/14/changes/fgs-types-required) · [Background execution limits (Android 8.0)](https://developer.android.com/about/versions/oreo/background) · [`<activity>` element](https://developer.android.com/guide/topics/manifest/activity-element) · [`<service>` element](https://developer.android.com/guide/topics/manifest/service-element) · [Tasks and the back stack](https://developer.android.com/guide/components/activities/tasks-and-back-stack) · [StrandHogg / task affinity](https://developer.android.com/privacy-and-security/risks/strandhogg) · [Android 16 behavior changes, Safer Intents](https://developer.android.com/about/versions/16/behavior-changes-16) · [Android 13 behavior changes: intent filters](https://developer.android.com/about/versions/13/behavior-changes-13) · [Android 5.0 behavior changes](https://developer.android.com/about/versions/lollipop/android-5.0-changes) · [Intent redirection](https://developer.android.com/privacy-and-security/risks/intent-redirection) · [Permission-based access control to exported components](https://developer.android.com/privacy-and-security/risks/access-control-to-exported-components) · [Original task-hijacking research, USENIX Security 2015](https://www.usenix.org/system/files/conference/usenixsecurity15/sec15-paper-ren-chuangang.pdf) · [Promon, StrandHogg (vendor write-up)](https://promon.co/security-news/the-strandhogg-vulnerability/) - all URLs verified 2026-12-09._
