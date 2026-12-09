@@ -19,6 +19,70 @@ _Part 6 of the series **Android Fundamentals for Security Testers** ([Part 1](/p
 
 **TL;DR:** An activity is a screen the user sees. A service is code that runs without one. Both are declared in the manifest, both are started through intents, and both become attack surface when `exported="true"` lets any app in without a check. This part covers what each component is, how its lifecycle works at overview level, the manifest attributes that turn them into whole vulnerability families (`launchMode`, `taskAffinity`, foreground service types), the matching rules that decide whether your intent even arrives, and how to test an exported activity or service.
 
+## The manifest under test
+
+Everything below runs against one manifest. It is deliberately ordinary: components exported with no `android:permission` gates anywhere, no task attributes, no matching flags, `minSdkVersion` 24 and `targetSdkVersion` 34. Keep it in mind; every grep and probe later in this post points at it:
+
+```xml
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+
+    <application
+        android:name=".InsecureApplication"
+        android:allowBackup="true"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:theme="@style/Theme.App">
+
+        <activity android:name=".EntranceActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <activity android:name=".activities.LoginActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="com.example.insecure.action.LOGIN" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
+        <activity android:name=".activities.AccountActivity" android:exported="true" />
+
+        <activity android:name=".activities.HelpCenterActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="com.example.insecure.action.HELP_CENTER" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
+        <activity android:name=".activities.StorageActivity" android:exported="true" />
+
+        <activity android:name=".activities.WebViewActivity" android:exported="false" />
+
+        <service android:name=".services.DiagnosticsService" android:exported="true">
+            <intent-filter>
+                <action android:name="com.example.insecure.action.DIAGNOSTICS" />
+            </intent-filter>
+        </service>
+
+        <service android:name=".services.CredentialsService" android:exported="true">
+            <intent-filter>
+                <action android:name="com.example.insecure.action.ACCOUNT_SYNC" />
+            </intent-filter>
+        </service>
+    </application>
+</manifest>
+```
+
 ## Two kinds of door
 
 | Property            | Activity                                       | Service                                                    |
@@ -35,7 +99,7 @@ Neither runs as the user. Both run as the app's own UID, which is why reaching t
 
 An activity is a single, focused screen. Every launcher icon starts one, and every screen the user navigates to is one. Each component must be declared in the manifest, with its class name, its exported state and optional intent filters. Anything not declared there is invisible to the system and never runs.
 
-Here is a declaration from a generic app:
+The LoginActivity declaration in that manifest reads:
 
 ```xml
 <activity android:name=".activities.LoginActivity" android:exported="true">
